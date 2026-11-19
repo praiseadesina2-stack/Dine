@@ -53,6 +53,8 @@ const MAX_EXTRAS = 2;
 const PRIME_MARGIN = 1.5;
 /** How far below the top score a meal from a new group may be and still be preferred for variety. */
 const SPREAD_MARGIN = 2.5;
+/** Score taken off swallow meals at dinner. */
+const SWALLOW_AT_DINNER = 1.5;
 
 const sat = (x: number, full: number) => Math.max(0, Math.min(x / full, 1));
 const naira = (n: number) => `₦${n.toLocaleString("en-NG")}`;
@@ -84,7 +86,7 @@ function hash(s: string): number {
 
 // ---------------------------------------------------------------- scoring
 
-function score(meal: Pick<Meal, "key" | "total" | "profile" | "vendor">, ctx: Ctx): { value: number; reasons: string[] } {
+function score(meal: Pick<Meal, "key" | "total" | "profile" | "vendor" | "family">, ctx: Ctx): { value: number; reasons: string[] } {
   const p = meal.profile;
   const reasons: string[] = [];
   let v = 0;
@@ -159,6 +161,8 @@ function score(meal: Pick<Meal, "key" | "total" | "profile" | "vendor">, ctx: Ct
     // Breakfast is the slot where the wrong kind of food feels most wrong.
     v += p.slots.has(s) ? 0.8 : s === "breakfast" ? -3 : -1.2;
     if (s === "breakfast" && p.kcal > 900) v -= 1;
+    // Swallow (eba, amala, pounded yam...) is mostly a lunch meal; offer it for dinner only now and then.
+    if (s === "dinner" && meal.family === "swallow") v -= SWALLOW_AT_DINNER;
   }
 
   v += 0.5 * sat(meal.total, ctx.budget);
@@ -480,6 +484,74 @@ export function runEngine(req: RecommendRequest, note: NoteConstraints, opts: En
   if (empty) notices.push(`${empty} meal(s) could not be filled within ${naira(base.budget)} and your preferences.`);
   finish(shown);
   return { mode: "timetable", days: plan, note, notices, menuAsOf };
+}
+
+// ---------------------------------------------------------------- candidate pools (for the note-aware chooser)
+
+export interface PoolOption {
+  suggestion: MealSuggestion;
+  /** What is on the plate and how each part is cooked, for the model to reason over. */
+  detail: string;
+  family: string;
+  /** Items on the plate that are fried: the high-oil flag the model sees. */
+  fried: string[];
+}
+export interface SlotPool { slot: MealSlot; options: PoolOption[] }
+
+/** Most Prime meals added to a dinner pool, so an orderable option is always on the table. */
+const POOL_PRIME = 4;
+
+/**
+ * Ranked candidates per meal slot, already within budget and clear of every hard
+ * exclusion in `note` (allergens, foods, vendors, cooking methods, pork, vegetarian,
+ * spice). A model chooses among these; it can never add a meal that is not here.
+ */
+export function candidatePools(req: RecommendRequest, note: NoteConstraints, opts: EngineOptions = {}, size = 14): SlotPool[] {
+  const menu = opts.menu ?? loadPrimeMenu();
+  const openSnapshot = new Map(menu.vendors.map((v) => [v.id, v.open]));
+  const isOpen = opts.isVendorOpen ?? ((id: string) => openSnapshot.get(id) ?? false);
+  const hours = opts.primeHours ?? DEFAULT_PRIME_HOURS;
+  const prices = unitPrices(menu);
+  const base: Ctx = {
+    goals: [...new Set(req.goals ?? [])], cravings: [...new Set(req.cravings ?? [])],
+    budget: Math.max(0, Math.round(req.budgetPerMeal)), note, seed: req.seed ?? 0,
+  };
+  const exclude = new Set(req.excludeMealKeys ?? []);
+  const pool = (slot: MealSlot, withPrime: boolean): SlotPool => {
+    const ctx = { ...base, slot };
+    let meals = [
+      ...(opts.primeOnly ? [] : buildCampusMeals(ctx, prices)),
+      ...(withPrime ? buildPrimeMeals(menu, ctx, isOpen, opts.maxExtras) : []),
+    ];
+    const fitting = meals.filter((m) => m.profile.slots.has(slot));
+    if (fitting.length >= 3) meals = fitting;
+    const ranked = rank(meals, ctx, exclude);
+    const chosen = spread(ranked, size);
+    for (const r of ranked.filter((r) => r.m.source === "prime" && !chosen.includes(r.m)).slice(0, Math.max(0, POOL_PRIME - chosen.filter((m) => m.source === "prime").length)))
+      chosen.push(r.m);
+    return { slot, options: chosen.map((m) => ({ suggestion: toSuggestion(m, ctx), detail: detailOf(m), family: m.family, fried: friedItems(m) })) };
+  };
+  if (req.mode === "now") {
+    const hour = lagosHour(opts.now ?? new Date());
+    return [pool(slotAt(hour), hour >= hours.from && hour < hours.to)];
+  }
+  return (SLOTS_FOR[req.mealsPerDay ?? 3] ?? SLOTS_FOR[3]).map((slot) => pool(slot, slot === "dinner"));
+}
+
+/** "Rice and beans x3 spoon (boiled); Stew x1 spoon (sauce); Fish x1 piece (fried)". */
+/** Names of the lines with a fried part, e.g. ["Dodo", "Fish"]. */
+function friedItems(meal: Meal): string[] {
+  return meal.lines.filter((l) => l.parts.some((p) => (p.prep ?? COMPONENTS[p.component].prep) === "fried")).map((l) => l.name);
+}
+
+function detailOf(meal: Meal): string {
+  return meal.lines
+    .map((l) => {
+      const preps = [...new Set(l.parts.map((p) => p.prep ?? COMPONENTS[p.component].prep))].join("/");
+      const qty = meal.source === "campus" && l.unit ? ` x${l.qty} ${l.unit}` : "";
+      return `${l.name}${qty} (${preps.replace("fried", "fried, high oil")})`;
+    })
+    .join("; ");
 }
 
 function baseNotices(note: NoteConstraints): string[] {

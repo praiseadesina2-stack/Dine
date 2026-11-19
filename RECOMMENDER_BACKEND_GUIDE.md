@@ -61,7 +61,7 @@ Notes:
 
 ## Calling recommend()
 
-Call `recommend(request, options)` once the user has answered (after the note, or after they skip it). It's async because reading the note may call the LLM. It normally returns in under a second without a note, and about 2 seconds with one.
+Call `recommend(request, options)` once the user has answered (after the note, or after they skip it). It's async because reading the note may call the LLM. It normally returns in under a second without a note. With a note it takes a few seconds (up to about 20 at worst): the model first reads the note for hard restrictions, then reads it again to choose the meals (see "How the note is used" below). Keep the "Finding meals…" message.
 
 **Request (`RecommendRequest`)**
 
@@ -109,11 +109,18 @@ const result = await recommend(req, {
 });
 ```
 
-`recommend()` doesn't throw on model problems: if Gemini is down or slow it falls back to the keyword reader. It can still throw on programming errors, so keep your usual try/catch and "something went wrong" reply.
+`recommend()` doesn't throw on model problems: if Gemini is down or slow it falls back to the keyword reader and the engine's own picks. It can still throw on programming errors, so keep your usual try/catch and "something went wrong" reply.
+
+**How the note is used**
+
+1. Hard restrictions in the note (allergies, refused foods or vendors, pork, vegetarian, spice) are read and enforced in code by the engine. The model can't override them.
+2. The engine builds a shortlist per meal (breakfast / lunch / dinner) of meals that fit the budget and those restrictions, and records what is on each plate and how it is cooked.
+3. The model reads the note, goals and cravings, reasons over that shortlist and chooses the meals, writing a one-line reason for each. So requests no rule was written for ("minimal oil", "something light before my exam") are handled by the model, not by hardcoded rules. It can only pick from the shortlist.
+4. If there's no note, no API key, or the model call fails, you get the engine's picks as before.
 
 ## The result
 
-The result is either `{ mode: "now", options }` (up to 3 suggestions) or `{ mode: "timetable", days }`, where each day lists its meals, each with a `pick` and up to 2 `alternatives`. Both also carry `note`, `notices` and `menuAsOf`.
+The result is either `{ mode: "now", options }` (up to 3 suggestions) or `{ mode: "timetable", days }`, where each day lists its meals, each with a `pick` and up to 2 `alternatives`. Both also carry `note`, `notices`, `menuAsOf`, `chosenBy` and (sometimes) `noteSummary`.
 
 **Each suggestion (`MealSuggestion`)**
 
@@ -188,8 +195,51 @@ The result is either `{ mode: "now", options }` (up to 3 suggestions) or `{ mode
 - `notices`: short sentences to show under the results, e.g. "Couldn't apply from your note: "can it come before 8"." and "Nutrition figures are rough estimates." Show them all.
 - `note`: how the note was understood: `excludeAllergens`, `excludeComponents`, `excludeVendors`, `preferComponents`, `preferVendors`, `vegetarian`, `noPork`, `maxHeat`, `minHeat`, `unhandled`, `parsedBy` (`none`, `rules` or `model`). Useful for logs or a "Got it: no groundnut, no amala" confirmation line.
 - `menuAsOf`: when the Prime menu snapshot was taken.
+- `chosenBy`: `"model"` when the model chose from the note, `"engine"` otherwise. Worth logging.
+- `noteSummary`: when the model chose, a short line about what it took from the note, e.g. "Going easy on oil". The formatters below show it; if you use them, drop the separate "Got it: ..." message.
 
 ## Showing results in Telegram
+
+**Use the formatters (new, 19 Nov).** `@dine/ai` now builds the result text, so the layout stays consistent and the bot doesn't need changing when it does. Both return Telegram HTML (send with `parse_mode: "HTML"`); the buttons stay yours.
+
+```ts
+import { formatEatNowMessage, formatTimetableMessages } from "@dine/ai";
+
+// Eat now: replaces buildEatNowResultMessage(result, budget)
+await ctx.reply(formatEatNowMessage(result, recSess.recBudget), { parse_mode: "HTML", reply_markup: buildEatNowResultKeyboard(result) });
+
+// Timetable: replaces buildTimetableMessage() and the manual 3800-character split.
+// Already split under Telegram's limit; put the keyboard on the last message.
+const parts = formatTimetableMessages(result, recSess.recBudget);
+for (const [i, text] of parts.entries()) {
+  await ctx.reply(text, { parse_mode: "HTML", ...(i === parts.length - 1 ? { reply_markup: buildTimetableKeyboard(result) } : {}) });
+}
+```
+
+In `apps/api/src/recommender-flow.ts`: swap those two calls in `runRecommend()`, then delete `formatSuggestion`, `buildEatNowResultMessage`, `buildTimetableMessage`, the "That's your full timetable!" message, and the "Got it: ..." block at the end of `runRecommend()` (the formatters show `noteSummary` instead). The timetable now looks like this:
+
+```
+📅 Your meal plan · ₦2,500 per meal
+
+📝 Going easy on oil
+
+Monday
+🌅 Breakfast: Akara and bread
+      Light and quick before class
+☀️ Lunch: Amala and ewedu and gbegiri with beef
+      Ewedu keeps it light on oil
+🌙 Dinner: Boli, Yam & Potato (Regular)
+      🛍️ Emabuop Boli · ₦2,300 · Roasted, not fried
+┈┈┈┈┈┈┈┈┈┈┈┈
+Tuesday
+...
+
+🛍️ 3 meals can be ordered on Dine (₦6,900). Tap below to order.
+ℹ️ Nutrition figures are rough estimates.
+```
+
+The notes below on layout, buttons and escaping still apply.
+
 
 The rule we agreed: **Prime meals get an "Order on Dine" label, price and order button; campus meals get nothing extra**. A campus meal is just its name and why it fits, with no label, vendor, price, quantity or "not available" text.
 
@@ -220,7 +270,7 @@ Buttons under it:
 - "🎲 Show me others" (reroll).
 - "🔙 Start over".
 
-**Timetable message:** one message per day, or one per week if it fits. List each slot (Breakfast / Lunch / Dinner) with the pick's name and its first reason. Prime dinners show their "Order on Dine" line. Add a "🔁 Swap" button per meal that cycles through that meal's `alternatives`. Telegram's 4,096-character limit means a 7-day, 3-meal plan should be split by day.
+**Timetable message:** one message per day, or one per week if it fits. List each slot (Breakfast / Lunch / Dinner) with the pick's name and its first reason. Prime dinners show their "Order on Dine" line. Add a "🔁 Swap" button per meal that cycles through that meal's `alternatives`. Telegram's 4,096-character limit means a 7-day, 3-meal plan has to be split; `formatTimetableMessages` does this for you.
 
 **Rerolls ("show me others")**
 

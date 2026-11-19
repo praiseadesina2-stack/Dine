@@ -61,9 +61,17 @@ async function main() {
     // --at 19:30 sets the time of day (Lagos) for "now" mode
   const at = flag("at");
   const now = at ? new Date(`2026-11-10T${at.padStart(5, "0")}:00+01:00`) : undefined;
-  const result = await recommend(req, { useModel: !argv.includes("--no-model"), now });
+  const modelErrors: string[] = [];
+  const onModelError = (stage: string, err: unknown) => {
+    const e = err as { status?: number; message?: string };
+    modelErrors.push(`${stage === "note" ? "Reading the note" : "Choosing meals"} failed${e?.status ? ` (HTTP ${e.status})` : ""}: ${String(e?.message ?? err).slice(0, 300)}`);
+  };
+  const result = await recommend(req, { useModel: !argv.includes("--no-model"), now, onModelError });
   if (argv.includes("--json")) return console.log(JSON.stringify(result, null, 2));
   if (result.note.parsedBy !== "none") console.log("Note understood as:", JSON.stringify(result.note), "\n");
+  console.log(`Chosen by: ${result.chosenBy ?? "engine"}${result.noteSummary ? ` (${result.noteSummary})` : ""}`);
+  if (req.note && result.chosenBy !== "model") console.log("  (the model chooser did not run or failed; see the '! Model' lines at the bottom)");
+  console.log();
   printRequest();
   if (result.mode === "now") result.options.forEach((o, i) => console.log(`${i + 1}.\n${fmt(o)}\n`));
   else
@@ -73,6 +81,7 @@ async function main() {
       console.log();
     }
   for (const n of result.notices) console.log(`* ${n}`);
+  for (const e of modelErrors) console.log(`! Model: ${e}`);
 }
 
 main().catch((err) => {

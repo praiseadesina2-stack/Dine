@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CAMPUS_TEMPLATES, unitPrices } from "./campus.js";
-import { runEngine, type EngineOptions } from "./engine.js";
+import { chooseWithNote, type ChooseOptions } from "./choose.js";
+import { candidatePools, runEngine, type EngineOptions } from "./engine.js";
+import { formatEatNowMessage, formatTimetableMessages } from "./format.js";
 import { COMPONENTS } from "./knowledge.js";
 import { loadPrimeMenu } from "./menu.js";
 import { parseNoteRules } from "./note.js";
@@ -194,4 +196,89 @@ test("note keyword reader", () => {
   assert.ok(nothingFrom.excludeVendors.includes("slash_shawarma") && !nothingFrom.preferVendors.length);
   assert.deepEqual(parseNoteRules("I'd like fish", menu).preferComponents.sort(), ["fish", "fish_roasted"]);
   assert.ok(parseNoteRules("no amala please", menu).excludeComponents.includes("amala"));
+});
+
+// ---------------------------------------------------------------- dinner habits
+
+test("akara can be a dinner", () => {
+  const pools = candidatePools({ mode: "now", budgetPerMeal: 1500 }, note(), { menu, now: EVENING, primeHours: { from: 23, to: 24 } }, 40);
+  assert.ok(pools[0].options.some((o) => /akara/i.test(o.suggestion.name)), "akara offered at dinner");
+});
+
+test("swallow is mostly a lunch meal: rare at dinner", () => {
+  const res = timetable({ days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], mealsPerDay: 2, goals: ["protein_rich"], budgetPerMeal: 2500 });
+  const SWALLOW = /\b(eba|amala|pounded yam|fufu|semo)\b/i;
+  const dinners = res.days.filter((d) => SWALLOW.test(d.meals.find((m) => m.slot === "dinner")!.pick?.name ?? "")).length;
+  const lunches = res.days.filter((d) => SWALLOW.test(d.meals.find((m) => m.slot === "lunch")!.pick?.name ?? "")).length;
+  assert.ok(dinners <= 1, `swallow dinners: ${dinners}`);
+  assert.ok(lunches >= dinners, `lunch ${lunches} vs dinner ${dinners}`);
+});
+
+// ---------------------------------------------------------------- the model chooses from the note
+
+const fake = (answer: (prompt: string) => Record<string, unknown>) =>
+  (async (_system: string, prompt: string) => answer(prompt)) as ChooseOptions["generate"];
+
+test("note chooser: the model's picks, in its order, with its reason first", async () => {
+  const req: RecommendRequest = { mode: "now", budgetPerMeal: 2500, goals: ["protein_rich"], note: "I want a meal with minimal oil" };
+  const opts = { menu, now: EVENING };
+  const base = runEngine(req, note(), opts);
+  let seen = "";
+  const out = await chooseWithNote(req, note(), base, {
+    ...opts,
+    generate: fake((p) => {
+      seen = p;
+      return { understood: "Going easy on oil", could_not: [], picks: [{ id: "M9", why: "made up" }, { id: "D3", why: "Boiled, light on oil" }, { id: "D3", why: "dup" }, { id: "d1 | Boli", why: "Roasted, not fried" }] };
+    }),
+  });
+  assert.match(seen, /minimal oil/);
+  assert.match(seen, /\(fried, high oil\)/, "the model sees how each part is cooked");
+  assert.match(seen, /OIL FLAG: fried, high oil/, "fried meals carry the oil flag");
+  assert.match(seen, /\(boiled\)/);
+  assert.equal(out.mode, "now");
+  if (out.mode !== "now") return;
+  assert.equal(out.chosenBy, "model");
+  assert.equal(out.noteSummary, "Going easy on oil");
+  assert.equal(out.options.length, 2, "unknown and repeated ids are dropped");
+  assert.equal(out.options[0].reasons[0], "Boiled, light on oil");
+  assert.ok(!out.notices.some((n) => /Couldn't/.test(n)));
+});
+
+test("note chooser: candidates respect hard restrictions; gaps fall back to the engine", async () => {
+  const n = note({ excludeAllergens: ["fish", "shellfish"] });
+  const req: RecommendRequest = { mode: "timetable", days: ["mon", "tue"], mealsPerDay: 2, budgetPerMeal: 2500, note: "no seafood, deliver by 7pm" };
+  for (const p of candidatePools(req, n, { menu })) for (const o of p.options) assert.ok(!o.suggestion.warnings.join().includes("fish"), o.suggestion.name);
+  const base = runEngine(req, n, { menu });
+  const out = await chooseWithNote(req, n, base, {
+    menu,
+    generate: fake(() => ({ understood: "No seafood", could_not: ["deliver by 7pm"], plan: [
+      { day: "mon", slot: "lunch", id: "L2", why: "Fits", alternatives: ["L1", "D1"] },
+      { day: "mon", slot: "dinner", id: "L3", why: "wrong slot", alternatives: [] },
+      { day: "tue", slot: "lunch", id: "L1", why: "Fits", alternatives: [] },
+      { day: "tue", slot: "dinner", id: "D2", why: "Fits", alternatives: [] },
+    ] })),
+  });
+  assert.equal(out.mode, "timetable");
+  if (out.mode !== "timetable") return;
+  assert.equal(out.days[0].meals[1].pick?.key, base.mode === "timetable" ? base.days[0].meals[1].pick?.key : "", "a lunch id at dinner falls back to the engine");
+  assert.ok(out.days[0].meals[0].alternatives.every((a) => a.key !== out.days[0].meals[0].pick?.key));
+  assert.ok(out.notices.some((x) => /deliver by 7pm/.test(x)));
+});
+
+test("note chooser: a broken model answer is an error, so recommend() keeps the engine's picks", async () => {
+  const req: RecommendRequest = { mode: "now", budgetPerMeal: 2500, note: "something light" };
+  const base = runEngine(req, note(), { menu, now: EVENING });
+  await assert.rejects(chooseWithNote(req, note(), base, { menu, now: EVENING, generate: fake(() => ({ picks: [{ id: "nope" }] })) }));
+});
+
+// ---------------------------------------------------------------- Telegram text
+
+test("timetable message: one block per day, split under Telegram's limit", () => {
+  const r = timetable({ days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], mealsPerDay: 3 });
+  const msgs = formatTimetableMessages({ ...r, noteSummary: "Going <easy> on oil" }, 2500);
+  for (const m of msgs) assert.ok(m.length <= 4096);
+  const all = msgs.join("\n");
+  for (const d of ["Monday", "Sunday", "Breakfast", "Dinner"]) assert.ok(all.includes(d), d);
+  assert.ok(all.includes("&lt;easy&gt;"), "escaped");
+  assert.match(formatEatNowMessage(now({}), 2500), /Your picks/);
 });

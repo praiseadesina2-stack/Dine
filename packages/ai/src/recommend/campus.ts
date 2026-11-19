@@ -156,7 +156,7 @@ export const CAMPUS_TEMPLATES: CampusTemplate[] = [
     parts: [U("spaghetti", "Spaghetti", "spoon", 2, 4)], proteins: ["chicken", "beef", "egg", "fish"] },
   { id: "indomie", name: "Indomie and egg", family: "noodles", slots: ["breakfast", "lunch", "dinner", "snack"],
     parts: [U("indomie", "Indomie", "pack", 1, 2)], proteins: ["egg", "beef"], minProtein: 1 },
-  { id: "akara_bread", name: "Akara and bread", family: "akara", slots: ["breakfast", "snack"],
+  { id: "akara_bread", name: "Akara and bread", family: "akara", slots: ["breakfast", "dinner", "snack"],
     parts: [U("akara", "Akara", "piece", 4, 10), U("bread", "Bread", "portion", 1, 1)], proteins: [] },
   { id: "moi_moi", name: "Moi moi", family: "moi_moi", slots: ["breakfast", "lunch", "snack"],
     parts: [U("moi_moi", "Moi moi", "wrap", 1, 2), U("bread", "Bread", "portion", 0, 1)], proteins: ["egg", "fish"] },

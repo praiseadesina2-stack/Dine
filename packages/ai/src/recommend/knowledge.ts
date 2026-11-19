@@ -301,7 +301,7 @@ export const COMPONENTS: Record<string, Component> = {
   }),
   akara: C({
     id: "akara", label: "akara", proteinG: 3.6, fibreG: 1, kcal: 66, heat: 1, sweet: false, prep: "fried", base: true,
-    allergens: [], slots: ["breakfast", "snack"], aliases: ["akara", "bean cake", "kosai"],
+    allergens: [], slots: ["breakfast", "dinner", "snack"], aliases: ["akara", "bean cake", "kosai"],
     source: "dataset akara 220 kcal, 12.1 g protein/100 g (FN, high); ~30 g ball", confidence: "high",
   }),
   abacha: C({

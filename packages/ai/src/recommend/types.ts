@@ -121,6 +121,10 @@ export interface RecommendResultBase {
   notices: string[];
   /** When the menu and prices were captured. */
   menuAsOf: string;
+  /** Who chose the meals: the ranking engine, or the model reading the note over the engine's safe candidates. */
+  chosenBy?: "engine" | "model";
+  /** Model only: a short line on what it took from the note, e.g. "Going easy on oil". Safe to show the student. */
+  noteSummary?: string;
 }
 
 export type RecommendResult =
