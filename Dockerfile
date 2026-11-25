@@ -20,3 +20,4 @@ COPY . .
 
 # Run bot
 CMD ["npx", "tsx", "apps/api/src/index.ts"]
+

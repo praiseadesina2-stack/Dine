@@ -222,11 +222,10 @@ const pendingFunds = new Map<string, { telegramUserId: string; amount: number }>
 // Known halls at Covenant University for quick-pick keyboard
 const KNOWN_HALLS = [
   "Paul Hall",
-  "Juanita Hall",
-  "Charles Hall",
+  "Joshua Hall",
+  "Dorcas Hall",
   "Peter Hall",
   "Deborah Hall",
-  "Faith Hall",
   "Lydia Hall",
   "Mary Hall",
   "Daniel Hall",
