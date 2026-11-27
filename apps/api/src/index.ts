@@ -530,18 +530,44 @@ function renderVendorsPage(page: number) {
   return { message, keyboard };
 }
 
-function renderVendorMenu(vendor: Vendor, returnPage: number = 1) {
-  const statusIcon = vendor.status === "active" ? "🟢 Active" : "🔴 Closed";
-  let message = `*${vendor.name}* · ${statusIcon}\n\n`;
+const VENDOR_ITEM_PAGE_SIZE = 5;
 
-  for (const item of vendor.items) {
+function renderVendorMenu(vendor: Vendor, returnPage: number = 1, itemPage: number = 1) {
+  const statusIcon = vendor.status === "active" ? "🟢 Active" : "🔴 Closed";
+  const totalItemPages = Math.ceil(vendor.items.length / VENDOR_ITEM_PAGE_SIZE);
+  const startIdx = (itemPage - 1) * VENDOR_ITEM_PAGE_SIZE;
+  const pageItems = vendor.items.slice(startIdx, startIdx + VENDOR_ITEM_PAGE_SIZE);
+
+  let message = `*${vendor.name}* · ${statusIcon}\n\n`;
+  for (const item of pageItems) {
     message += `${item.name} — *₦${item.price.toLocaleString()}*\n`;
+  }
+  if (totalItemPages > 1) {
+    message += `\n_Page ${itemPage} of ${totalItemPages} — tap an item to add it to your tray_`;
+  } else {
+    message += `\n_Tap an item to add it to your tray_`;
   }
 
   const keyboard = new InlineKeyboard();
-
   if (vendor.status === "active") {
-    keyboard.text("➕ Add Items", `order_vendor:${vendor.id}`).row();
+    pageItems.forEach((item, idx) => {
+      const absoluteIdx = startIdx + idx;
+      keyboard
+        .text(
+          `➕ ${item.name.slice(0, 22)} — ₦${item.price.toLocaleString()}`,
+          `additem:${vendor.id}:${absoluteIdx}`
+        )
+        .row();
+    });
+    // Item pagination
+    if (itemPage > 1 && itemPage < totalItemPages) {
+      keyboard.text("◀️ Prev", `vendor_items:${vendor.id}:${itemPage - 1}:${returnPage}`)
+              .text("Next ▶️", `vendor_items:${vendor.id}:${itemPage + 1}:${returnPage}`).row();
+    } else if (itemPage > 1) {
+      keyboard.text("◀️ Prev", `vendor_items:${vendor.id}:${itemPage - 1}:${returnPage}`).row();
+    } else if (itemPage < totalItemPages) {
+      keyboard.text("Next ▶️", `vendor_items:${vendor.id}:${itemPage + 1}:${returnPage}`).row();
+    }
   }
   keyboard.text("🔙 Back to Vendors", `page:${returnPage}`);
 
@@ -584,7 +610,7 @@ bot.callbackQuery(/^vendor:(.+)$/, async (ctx) => {
     return;
   }
 
-  const { message, keyboard } = renderVendorMenu(vendor, 1);
+  const { message, keyboard } = renderVendorMenu(vendor, 1, 1);
   try {
     await ctx.editMessageText(message, { reply_markup: keyboard, parse_mode: "Markdown" });
   } catch (e) {
@@ -593,42 +619,61 @@ bot.callbackQuery(/^vendor:(.+)$/, async (ctx) => {
   await ctx.answerCallbackQuery();
 });
 
-bot.callbackQuery(/^order_vendor:(.+)$/, async (ctx) => {
+// Item pagination within a vendor menu
+bot.callbackQuery(/^vendor_items:([^:]+):(\d+):(\d+)$/, async (ctx) => {
   const vendorId = ctx.match[1];
+  const itemPage = Number(ctx.match[2]);
+  const returnPage = Number(ctx.match[3]);
   const vendor = VENDORS.find((v) => v.id === vendorId);
-
-  await ctx.answerCallbackQuery({ text: "Opening items..." });
-
-  const keyboard = new InlineKeyboard();
-  if (vendor) {
-    const userId = ctx.from.id;
-    const session = getSession(userId);
-    session.activeRecs = vendor.items.slice(0, 5).map((item) => ({
-      badge: "⭐ Menu Item",
-      title: item.name,
-      vendorName: vendor.name,
-      vendorId: vendor.id,
-      itemName: item.name,
-      price: item.price,
-      reason: "Available from vendor"
-    }));
-
-    vendor.items.slice(0, 5).forEach((item, idx) => {
-      keyboard.text(
-        `Add ${item.name.slice(0, 18)} (₦${item.price})`,
-        `pick:${idx}`
-      ).row();
-    });
+  if (!vendor) { await ctx.answerCallbackQuery(); return; }
+  const { message, keyboard } = renderVendorMenu(vendor, returnPage, itemPage);
+  try {
+    await ctx.editMessageText(message, { reply_markup: keyboard, parse_mode: "Markdown" });
+  } catch (e) {
+    await ctx.reply(message, { reply_markup: keyboard, parse_mode: "Markdown" });
   }
-  keyboard.text("🔙 Back to Menu", `vendor:${vendorId}`);
+  await ctx.answerCallbackQuery();
+});
 
-  await ctx.reply(
-    `🛍️ *Select an item from ${vendor?.name || "Vendor"}:*`,
-    {
-      reply_markup: keyboard,
-      parse_mode: "Markdown"
-    }
-  );
+// Add a specific item directly to the tray from Browse Vendors
+bot.callbackQuery(/^additem:([^:]+):(\d+)$/, async (ctx) => {
+  const vendorId = ctx.match[1];
+  const itemIdx = Number(ctx.match[2]);
+  const vendor = VENDORS.find((v) => v.id === vendorId);
+  const item = vendor?.items[itemIdx];
+
+  if (!vendor || !item) {
+    await ctx.answerCallbackQuery({ text: "Item not found." });
+    return;
+  }
+
+  const userId = ctx.from.id;
+  const tray = getTray(userId);
+  tray.push({ itemName: item.name, vendorName: vendor.name, price: item.price });
+
+  await ctx.answerCallbackQuery({ text: `✅ Added: ${item.name}` });
+
+  const kb = new InlineKeyboard()
+    .text("🛒 View Tray & Checkout", "action_view_tray").row()
+    .text("➕ Add More", `vendor:${vendor.id}`)
+    .text("🔙 All Vendors", "action_browse_vendors");
+
+  try {
+    await ctx.editMessageText(
+      `✅ *${item.name}* added to your tray!\n\n` +
+      `🏪 From: *${vendor.name}*\n` +
+      `💵 Price: *₦${item.price.toLocaleString()}*\n\n` +
+      `🛒 Tray now has *${tray.length} item(s)* — ₦${tray.reduce((s, t) => s + t.price, 0).toLocaleString()} total`,
+      { reply_markup: kb, parse_mode: "Markdown" }
+    );
+  } catch (e) {
+    await ctx.reply(
+      `✅ *${item.name}* added to your tray!\n\n` +
+      `🏪 From: *${vendor.name}*\n` +
+      `💵 Price: *₦${item.price.toLocaleString()}*`,
+      { reply_markup: kb, parse_mode: "Markdown" }
+    );
+  }
 });
 
 // Initialize /find Agent & Review Store
