@@ -28,6 +28,7 @@ import { judgePayment, readPrimeWallet, WALLET_PAY_LABELS, type FundingAccount, 
 import { parseBankTransfer, type BankTransfer } from "./prime-transfer.js";
 import { suggestNames } from "./suggest.js";
 import { primeFeeKobo } from "./charges.js";
+import { formatAddress, hallKey, normaliseRoom, parseDeliverTo, sameAddress, type DeliveryAddress } from "./delivery.js";
 
 export interface BotButton {
   row: number;
@@ -45,6 +46,8 @@ export interface BotScreen {
 export interface PrimeBot {
   /** Send /start and return the bot's reply. */
   start(): Promise<BotScreen>;
+  /** Types a message to Prime (the room number, when it asks) and returns its reply. Needed only to change the delivery room. */
+  sendText?(text: string): Promise<BotScreen>;
   /** Press a button on `screen` and return the screen the bot shows next. */
   click(screen: BotScreen, button: BotButton): Promise<BotScreen>;
   /** Marks "now" in the chat; waitForMessage only looks at messages after the latest mark. */
@@ -79,6 +82,8 @@ export type OrderFailure =
   | "PRIME_WALLET_LOW"
   /** Prime's checkout asked for a bank transfer of a different amount than the verified cart. Nothing paid. */
   | "TRANSFER_MISMATCH"
+  /** Prime could not be set to the student's hall and room, or still shows another address. Nothing paid. */
+  | "DELIVERY_MISMATCH"
   | "UNEXPECTED_SCREEN"
   | "BOT_ERROR";
 
@@ -289,6 +294,13 @@ export interface CartOrderOptions {
   payWith?: PayWith;
   /** Prime's per-order charge (default PRIME_FEE_NAIRA, ₦600). Prime must ask for exactly cart + this. */
   primeFeeKobo?: number;
+  /**
+   * The student's hall and room. When Prime's "Deliver to…?" shows another address, Prime's
+   * hall and room are changed to this first, and delivery is confirmed only once Prime's own
+   * screen shows exactly this address; if that can't be proven the order stops with
+   * DELIVERY_MISMATCH before anything is paid. Omitted: Prime's saved address is confirmed as is.
+   */
+  delivery?: DeliveryAddress;
 }
 
 /**
@@ -326,6 +338,40 @@ export async function runCartOrder(bot: PrimeBot, tray: CartLine[], opts: CartOr
     if (!b) return null;
     steps.push(`pressed "${b.label}"${note !== label ? ` (${note})` : ""}`);
     return bot.click(screen, b);
+  };
+
+  /**
+   * Sets Prime's delivery to the student's address, reading Prime's own "Deliver to…?" after
+   * every change. Hall first (the exact button on Prime's hall list), then room (typed).
+   * Anything unexpected stops the order (DELIVERY_MISMATCH); nothing is paid at this point.
+   */
+  const alignDelivery = async (screen: BotScreen, want: DeliveryAddress): Promise<BotScreen | OrderFlowResult> => {
+    const mismatch = (detail: string) => fail("DELIVERY_MISMATCH", `${detail} (wanted ${formatAddress(want)})`);
+    for (let change = 0; change <= 3; change++) {
+      const text = screen.text.match(DELIVER_TO)?.[1] ?? "";
+      const shown = parseDeliverTo(text);
+      if (!shown) return mismatch(`Prime's delivery screen has no hall and room to read: "${text.slice(0, 60)}"`);
+      if (sameAddress(shown, want)) {
+        if (change) steps.push(`Prime now delivers to ${formatAddress(shown)}`);
+        return screen;
+      }
+      if (change === 3) return mismatch(`Prime still shows ${formatAddress(shown)}`);
+      if (hallKey(shown.hall) !== hallKey(want.hall)) {
+        const halls = await press(screen, "🏠 Change hall", "change hall");
+        if (!halls) return mismatch("Prime has no Change hall button");
+        const hit = halls.buttons.filter((b) => hallKey(normalise(b.label)) === hallKey(want.hall));
+        if (hit.length !== 1) return mismatch(`Prime's hall list has no single "${want.hall}" button`);
+        steps.push(`pressed "${hit[0].label}" (set hall)`);
+        screen = await bot.click(halls, hit[0]);
+      } else {
+        if (!bot.sendText) return mismatch("this Prime connection cannot type a room number");
+        const ask = await press(screen, "🔢 Change room", "change room");
+        if (!ask) return mismatch("Prime has no Change room button");
+        steps.push(`typed room ${normaliseRoom(want.room)}`);
+        screen = await bot.sendText(normaliseRoom(want.room));
+      }
+    }
+    return mismatch("could not set the address");
   };
 
   const lines = mergeLines(tray);
@@ -546,11 +592,18 @@ export async function runCartOrder(bot: PrimeBot, tray: CartLine[], opts: CartOr
     let after = await press(filled, checkoutLabel, "checkout");
     if (!after) return fail("BOT_ERROR", "checkout button could not be pressed");
     // Prime asks where to deliver ("📍 Deliver to Joseph Hall, Room D208?", seen live 19 Nov
-    // 2026): confirm the address saved on the Dine Prime account. Changing it per student
-    // (🏠 Change hall / 🔢 Change room) is not mapped yet.
+    // 2026). With the student's address, Prime is set to it first (🏠 Change hall / 🔢 Change
+    // room) and delivery is confirmed only when Prime's own screen shows exactly that address.
     const deliverTo = after.text.match(DELIVER_TO)?.[1];
     if (deliverTo) {
       steps.push(`Prime delivers to ${deliverTo}`);
+      if (opts.delivery) {
+        const aligned = await alignDelivery(after, opts.delivery);
+        if ("ok" in aligned) return aligned;
+        after = aligned;
+      } else {
+        steps.push("no delivery address given: Prime's saved address is used");
+      }
       const confirmed = await press(after, "✅ Deliver here", "confirm delivery address");
       if (!confirmed) return fail("UNEXPECTED_SCREEN", "Prime asked where to deliver but has no Deliver here button");
       after = confirmed;

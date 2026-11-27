@@ -10,6 +10,7 @@
  * transfer, never Kora's word alone. Kora "sent" with no message from Prime is "uncertain".
  */
 import { runCartOrder, type CartLine, type OrderFlowResult, type PrimeBot } from "./prime-flow.js";
+import type { DeliveryAddress } from "./delivery.js";
 import { PAID_MESSAGE, payPrimeTransfer, type KoraPayouts, type TransferPayment } from "./pay-transfer.js";
 import type { PaymentEvidence } from "./prime-wallet.js";
 
@@ -37,6 +38,8 @@ export interface OrderAndPayOptions {
   maxPayPrimeKobo?: number;
   /** Prime's per-order fee; default PRIME_FEE_NAIRA (₦600). */
   primeFeeKobo?: number;
+  /** The student's hall and room; Prime is set to it before delivery is confirmed (see CartOrderOptions.delivery). */
+  delivery?: DeliveryAddress;
 }
 
 export interface OrderAndPayResult {
@@ -61,7 +64,7 @@ export function payeesFor(primeCustomerName: string | undefined): string[] {
 }
 
 export async function runOrderAndPay(bot: PrimeBot, lines: CartLine[], o: OrderAndPayOptions): Promise<OrderAndPayResult> {
-  const order = await runCartOrder(bot, lines, { payWith: "transfer", ...(o.primeFeeKobo != null ? { primeFeeKobo: o.primeFeeKobo } : {}) });
+  const order = await runCartOrder(bot, lines, { payWith: "transfer", ...(o.primeFeeKobo != null ? { primeFeeKobo: o.primeFeeKobo } : {}), ...(o.delivery ? { delivery: o.delivery } : {}) });
   if (!order.ok || order.payment.status !== "awaiting_transfer" || !order.transfer) return { order };
 
   const due = order.amountDueKobo;

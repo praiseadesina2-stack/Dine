@@ -19,6 +19,7 @@ import {
 import { judgeTopUp, readPrimeWallet, type FundingAccount, type PaymentEvidence, type PrimeWallet, type TopUpCheck } from "./order/prime-wallet.js";
 import type { BankTransfer } from "./order/prime-transfer.js";
 import { runOrderAndPay } from "./order/order-and-pay.js";
+import type { DeliveryAddress } from "./order/delivery.js";
 import { PAID_MESSAGE, type KoraPayouts, type TransferPayment } from "./order/pay-transfer.js";
 import { KoraPaymentService } from "./kora.js";
 
@@ -165,11 +166,11 @@ export class DineOrderingAgent {
   public async placeTrayOrder(
     lines: CartLine[],
     botUsername?: string,
-    opts: { payWith?: PayWith; reference?: string; confirmTimeoutMs?: number; maxPayPrimeKobo?: number } = {},
+    opts: { payWith?: PayWith; reference?: string; confirmTimeoutMs?: number; maxPayPrimeKobo?: number; delivery?: DeliveryAddress } = {},
   ): Promise<AgentOrderResult> {
     const payWith = opts.payWith ?? payModeFromEnv();
     const reference = opts.reference?.trim() || `dine_order_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    return this.withSession(() => this.placeTrayOrderNow(lines, botUsername, payWith, reference, opts.confirmTimeoutMs, opts.maxPayPrimeKobo));
+    return this.withSession(() => this.placeTrayOrderNow(lines, botUsername, payWith, reference, opts.confirmTimeoutMs, opts.maxPayPrimeKobo, opts.delivery));
   }
 
   /**
@@ -214,16 +215,16 @@ export class DineOrderingAgent {
     return new TelegramPrimeBot(client, await client.getEntity(username));
   }
 
-  private async placeTrayOrderNow(lines: CartLine[], botUsername: string | undefined, payWith: PayWith, reference: string, confirmTimeoutMs?: number, maxPayPrimeKobo?: number): Promise<AgentOrderResult> {
+  private async placeTrayOrderNow(lines: CartLine[], botUsername: string | undefined, payWith: PayWith, reference: string, confirmTimeoutMs?: number, maxPayPrimeKobo?: number, delivery?: DeliveryAddress): Promise<AgentOrderResult> {
     let bot: PrimeBot;
     try {
       bot = await this.primeBot(botUsername);
     } catch (err: any) {
       return { success: false, code: "BOT_ERROR", stage: "start", cartTouched: false, message: `Could not reach Prime: ${err?.message ?? err}`, stepsCompleted: [] };
     }
-    if (payWith === "wallet") return toAgentResult(await runCartOrder(bot, lines, { payWith }));
+    if (payWith === "wallet") return toAgentResult(await runCartOrder(bot, lines, { payWith, ...(delivery ? { delivery } : {}) }));
     // Allowed payee: PRIME_PAYEE_NAMES, else "Prime <name>" read from Prime's greeting on this order.
-    const { order, payout } = await runOrderAndPay(bot, lines, { kora: this.kora, reference, confirmTimeoutMs, maxPayPrimeKobo });
+    const { order, payout } = await runOrderAndPay(bot, lines, { kora: this.kora, reference, confirmTimeoutMs, maxPayPrimeKobo, ...(delivery ? { delivery } : {}) });
     return { ...toAgentResult(order), reference, ...(payout ? { payout } : {}) };
   }
 }
@@ -286,6 +287,12 @@ class TelegramPrimeBot implements PrimeBot {
   async start(): Promise<BotScreen> {
     const before = await this.snapshot();
     await this.client.sendMessage(this.bot, { message: "/start" });
+    return this.waitForReply(before);
+  }
+
+  async sendText(text: string): Promise<BotScreen> {
+    const before = await this.snapshot();
+    await this.client.sendMessage(this.bot, { message: text });
     return this.waitForReply(before);
   }
 
