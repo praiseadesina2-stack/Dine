@@ -10,7 +10,7 @@ dotenv.config();
 dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
 
 async function runTestOrder() {
-  console.log("🚀 Testing Dine Autonomous Ordering Agent against @orderfromprimebot...\n");
+  console.log("🚀 Testing Dine Autonomous Ordering Agent against @chowdecktestvendor_bot...\n");
 
   const agent = new DineOrderingAgent();
 
@@ -21,7 +21,7 @@ async function runTestOrder() {
   }
 
   const result = await agent.placeOrder({
-    botUsername: process.env.PRIME_BOT_USERNAME || "orderfromprimebot",
+    botUsername: process.env.VENDOR_BOT_USERNAME || "chowdecktestvendor_bot",
     vendorName: "Delish Yamarita",
     itemName: "Delish Pack + 1 Kebab"
   });

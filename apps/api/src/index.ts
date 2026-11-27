@@ -221,12 +221,12 @@ const pendingFunds = new Map<string, { telegramUserId: string; amount: number }>
 
 // Known halls at Covenant University for quick-pick keyboard
 const KNOWN_HALLS = [
-  "Paul Hall",
+  "Lydia Hall",
   "Joshua Hall",
   "Dorcas Hall",
   "Peter Hall",
   "Deborah Hall",
-  "Lydia Hall",
+  "Paul Hall",
   "Mary Hall",
   "Daniel Hall",
   "Joseph Hall",
@@ -333,7 +333,7 @@ async function runOrderPlacement(ctx: any, userId: number) {
       `📦 Order Total: *₦${total.toLocaleString()}*\n` +
       `💰 Current Balance: *₦${userBalance.toLocaleString()}*\n` +
       `📉 Short by: *₦${deficit.toLocaleString()}*\n\n` +
-      `_Top up your wallet with test cards to authorize Dine to pay Prime for you!_`,
+      `_Top up your wallet with test cards to authorize Dine to pay the vendor for you!_`,
       { reply_markup: kb, parse_mode: "Markdown" }
     );
     return;
@@ -372,7 +372,7 @@ async function runOrderPlacement(ctx: any, userId: number) {
   const remainingBalance = await walletService.getBalance(String(userId));
 
   const processingMsg = await ctx.reply(
-    `⏳ *Wallet Debited (₦${total.toLocaleString()}) — Placing order on Prime...*\n\n` +
+    `⏳ *Wallet Debited (₦${total.toLocaleString()}) — Placing order on Vendor Bot...*\n\n` +
     `📦 *${tray.length} item(s)* · Remaining Wallet: ₦${remainingBalance.toLocaleString()}\n` +
     `📍 *${session.hall}*, Room *${session.room}*\n\n` +
     `_Autonomous agent routing to vendor & initiating transfer..._`,
@@ -405,7 +405,7 @@ async function runOrderPlacement(ctx: any, userId: number) {
 
           if (koraService.isConfigured()) {
             await ctx.reply(
-              `💳 *Prime checkout detected!*\n` +
+              `💳 *Vendor checkout detected!*\n` +
               `Recipient: *${bankDetails.accountName}*\n` +
               `Bank: *${bankDetails.bankName}* (\`${bankDetails.accountNumber}\`)\n` +
               `Amount: *₦${transferAmount.toLocaleString()}*\n\n` +
@@ -431,13 +431,13 @@ async function runOrderPlacement(ctx: any, userId: number) {
               );
             } else {
               paymentConfirmations.push(
-                `⚠️ *Transfer to Prime failed:* ${disburseResult.message}\n` +
+                `⚠️ *Transfer to Vendor failed:* ${disburseResult.message}\n` +
                 `Manual transfer target: \`${bankDetails.accountNumber}\` (${bankDetails.bankName})`
               );
             }
           } else {
             paymentConfirmations.push(
-              `🏦 *Send ₦${transferAmount.toLocaleString()} to Prime:*\n` +
+              `🏦 *Send ₦${transferAmount.toLocaleString()} to Vendor:*\n` +
               `• Account: \`${bankDetails.accountNumber}\`\n` +
               `• Bank: *${bankDetails.bankName}*\n` +
               `• Name: *${bankDetails.accountName}*\n` +

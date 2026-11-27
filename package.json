@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "dev": "pnpm --filter @dine/api dev",
+    "vendor:dev": "pnpm --filter @dine/vendor-bot dev",
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "agent:auth": "pnpm --filter @dine/ai auth",

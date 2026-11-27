@@ -30,6 +30,17 @@ importers:
         specifier: ^1.46.0
         version: 1.46.0(supports-color@2.0.0)
 
+  apps/vendor-bot:
+    dependencies:
+      dotenv:
+        specifier: ^18.0.9
+        version: 18.0.9
+      grammy:
+        specifier: ^1.46.0
+        version: 1.46.0(supports-color@2.0.0)
+
+  apps/web: {}
+
   packages/ai:
     dependencies:
       '@google/genai':

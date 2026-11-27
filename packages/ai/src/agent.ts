@@ -11,7 +11,7 @@ dotenv.config();
 dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
 
 export interface OrderTarget {
-  botUsername?: string; // defaults to process.env.PRIME_BOT_USERNAME || "orderfromprimebot"
+  botUsername?: string; // defaults to process.env.VENDOR_BOT_USERNAME || "chowdecktestvendor_bot"
   vendorName: string;   // e.g. "Delish Yamarita"
   itemName: string;     // e.g. "Delish Pack + 1 Kebab"
   hall?: string;
@@ -260,7 +260,7 @@ export class DineOrderingAgent {
   }
 
   /**
-   * Autonomous Order Placement on Prime's Bot.
+   * Autonomous Order Placement on the Vendor Bot.
    * Navigates the full flow: start → catalog → vendor → item → delivery details → checkout.
    */
   public async placeOrder(target: OrderTarget): Promise<AgentOrderResult> {
@@ -270,8 +270,8 @@ export class DineOrderingAgent {
     try {
       const botUsername = (
         target.botUsername ||
-        process.env.PRIME_BOT_USERNAME ||
-        "orderfromprimebot"
+        process.env.VENDOR_BOT_USERNAME ||
+        "chowdecktestvendor_bot"
       ).replace(/^@/, "");
 
       log(`Starting order on @${botUsername}: "${target.vendorName}" → "${target.itemName}"`);
@@ -343,7 +343,7 @@ export class DineOrderingAgent {
       if (!vendorFound) {
         return {
           success: false,
-          message: `Vendor "${target.vendorName}" was not found in Prime's active directory.`,
+          message: `Vendor "${target.vendorName}" was not found in the vendor bot's active directory.`,
           stepsCompleted,
           rawResponse: msg?.text,
         };
@@ -590,7 +590,7 @@ export class DineOrderingAgent {
     if (accMatch && bankMatch) {
       const accountNumber = accMatch[1].trim();
       const bankName = bankMatch[1].trim();
-      const accountName = nameMatch ? nameMatch[1].trim() : "Prime That";
+      const accountName = nameMatch ? nameMatch[1].trim() : "Chowdeck Test Vendor";
       let amount = 0;
 
       if (amountMatch) {
