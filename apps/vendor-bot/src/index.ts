@@ -1,4 +1,5 @@
 import dotenv from "dotenv";
+import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { Bot, InlineKeyboard } from "grammy";
@@ -272,7 +273,69 @@ const HALLS = [
 ];
 
 const VENDOR_PAGE_SIZE = 5;
-const ITEM_PAGE_SIZE = 6;
+const ITEM_PAGE_SIZE = 7;
+
+// Merge full catalogue from packages/ai/src/recommend/data/prime-menu.json so every
+// vendor and item Dine recommends is available on @chowdecktestvendor_bot.
+function loadMergedVendors(): Vendor[] {
+  const byName = new Map<string, Vendor>();
+  for (const v of VENDORS) {
+    byName.set(v.name.toLowerCase(), {
+      id: v.id,
+      name: v.name,
+      items: [...v.items],
+    });
+  }
+
+  const candidatePaths = [
+    path.resolve(__dirname, "../../../packages/ai/src/recommend/data/prime-menu.json"),
+    path.resolve(process.cwd(), "packages/ai/src/recommend/data/prime-menu.json"),
+    path.resolve(process.cwd(), "../../packages/ai/src/recommend/data/prime-menu.json"),
+  ];
+
+  for (const p of candidatePaths) {
+    if (!fs.existsSync(p)) continue;
+    try {
+      const raw = JSON.parse(fs.readFileSync(p, "utf-8"));
+      const list = Array.isArray(raw) ? raw : raw?.vendors || [];
+      for (const pv of list) {
+        const vName = (pv?.name || "").trim();
+        if (!vName) continue;
+        const key = vName.toLowerCase();
+        const existing = byName.get(key);
+        const pvItems: MenuItem[] = Array.isArray(pv.items)
+          ? pv.items
+              .filter((i: any) => i?.name && typeof i?.price === "number")
+              .map((i: any) => ({ name: String(i.name).trim(), price: i.price }))
+          : [];
+
+        if (existing) {
+          const seen = new Set(existing.items.map((i) => i.name.toLowerCase()));
+          for (const it of pvItems) {
+            if (!seen.has(it.name.toLowerCase())) {
+              existing.items.push(it);
+              seen.add(it.name.toLowerCase());
+            }
+          }
+        } else {
+          byName.set(key, {
+            id: (pv.id || vName.toLowerCase().replace(/[^a-z0-9]+/g, "_")).slice(0, 32),
+            name: vName,
+            items: pvItems,
+          });
+        }
+      }
+      console.log(`✅ Loaded merged catalogue (${byName.size} vendors) from ${p}`);
+      break;
+    } catch (e) {
+      console.warn("[VendorBot] Failed to load prime-menu.json:", e);
+    }
+  }
+
+  return Array.from(byName.values());
+}
+
+const ALL_VENDORS = loadMergedVendors();
 
 interface OrderSession {
   step: "idle" | "awaiting_hall" | "awaiting_room" | "awaiting_confirm";
@@ -309,9 +372,9 @@ bot.command("start", async (ctx) => {
 bot.callbackQuery(/^vendors:(\d+)$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   const page = Number(ctx.match[1]);
-  const totalPages = Math.ceil(VENDORS.length / VENDOR_PAGE_SIZE);
+  const totalPages = Math.ceil(ALL_VENDORS.length / VENDOR_PAGE_SIZE);
   const start = (page - 1) * VENDOR_PAGE_SIZE;
-  const slice = VENDORS.slice(start, start + VENDOR_PAGE_SIZE);
+  const slice = ALL_VENDORS.slice(start, start + VENDOR_PAGE_SIZE);
 
   const kb = new InlineKeyboard();
   for (const v of slice) {
@@ -334,7 +397,7 @@ bot.callbackQuery(/^vendor:([^:]+):(\d+)$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   const vendorId = ctx.match[1];
   const page = Number(ctx.match[2]);
-  const vendor = VENDORS.find((v) => v.id === vendorId);
+  const vendor = ALL_VENDORS.find((v) => v.id === vendorId);
 
   if (!vendor) {
     await ctx.reply("❌ Vendor not found.");
@@ -368,7 +431,7 @@ bot.callbackQuery(/^item:([^:]+):(\d+)$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   const vendorId = ctx.match[1];
   const itemIdx = Number(ctx.match[2]);
-  const vendor = VENDORS.find((v) => v.id === vendorId);
+  const vendor = ALL_VENDORS.find((v) => v.id === vendorId);
   const item = vendor?.items[itemIdx];
 
   if (!vendor || !item || !ctx.from) {

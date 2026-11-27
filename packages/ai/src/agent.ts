@@ -230,7 +230,11 @@ export class DineOrderingAgent {
         if (!btnText) continue;
 
         const lower = btnText.toLowerCase();
-        if (["back", "home", "main menu", "cancel", "help", "next", "prev", "previous"].includes(lower)) {
+        if (
+          ["back", "home", "main menu", "cancel", "help", "next", "prev", "previous"].includes(lower) ||
+          lower.startsWith("next") ||
+          lower.includes("prev")
+        ) {
           continue;
         }
 
